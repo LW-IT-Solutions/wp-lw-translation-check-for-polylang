@@ -37,6 +37,13 @@ class MLPC_Checker {
 		return true;
 	}
 
+	/** Whether Polylang is available and has at least two languages to compare.
+	 * @return bool
+	 */
+	public static function ready() {
+		return self::available() && count( self::languages() ) >= 2;
+	}
+
 	/** Site languages in Polylang order.
 	 * @return array Slug => name.
 	 */
@@ -109,7 +116,7 @@ class MLPC_Checker {
 			++$count;
 			$lang = pll_get_post_language( $post->ID, 'slug' );
 			if ( ! $lang ) {
-				$rows[] = self::row( $post, $languages, 'nolang', __( 'No language assigned. This item cannot be linked to translations or shown in a language switcher.', 'multilingual-publishing-check' ) );
+				$rows[] = self::row( $post, $languages, 'nolang', __( 'No language assigned. This item cannot be linked to translations or shown in a language switcher.', 'lw-translation-check-for-polylang' ) );
 				continue;
 			}
 			$group = self::group( $post->ID, $lang );
@@ -211,8 +218,7 @@ class MLPC_Checker {
 					$post,
 					$languages,
 					'status',
-					/* translators: 1: language of the published version, 2: status of this translation such as "a draft". */
-					sprintf( __( 'Published in %1$s, but this translation is %2$s.', 'multilingual-publishing-check' ), self::name( $reference, $languages ), self::status( $post ) ),
+					self::status_message( $post, self::name( $reference, $languages ) ),
 					array( 'coverage' => $coverage )
 				);
 			}
@@ -224,7 +230,7 @@ class MLPC_Checker {
 				$languages,
 				'missing',
 				/* translators: %s: comma-separated language names. */
-				sprintf( __( 'Published, but there is no linked translation in: %s.', 'multilingual-publishing-check' ), implode( ', ', $missing ) ),
+				sprintf( __( 'Published, but there is no linked translation in: %s.', 'lw-translation-check-for-polylang' ), implode( ', ', $missing ) ),
 				array( 'coverage' => $coverage )
 			);
 			foreach ( array_keys( $missing ) as $slug ) {
@@ -251,7 +257,7 @@ class MLPC_Checker {
 				'slug'  => (string) $slug,
 				'name'  => (string) $name,
 				'state' => $state,
-				'label' => 'missing' === $state ? __( 'missing', 'multilingual-publishing-check' ) : self::status( $group[ $slug ] ),
+				'label' => 'missing' === $state ? __( 'missing', 'lw-translation-check-for-polylang' ) : self::status( $group[ $slug ] ),
 			);
 		}
 		return $list;
@@ -266,28 +272,35 @@ class MLPC_Checker {
 	 */
 	private static function candidates( $reference, $group, $slug, $languages ) {
 		$time  = strtotime( $reference->post_date );
-		$query = new WP_Query(
-			array(
-				'post_type'      => $reference->post_type,
-				'post_status'    => self::statuses(),
-				'lang'           => $slug,
-				'posts_per_page' => 30,
-				'no_found_rows'  => true,
-				'orderby'        => 'date',
-				'order'          => 'ASC',
-				'date_query'     => array(
-					array(
-						'after'     => gmdate( 'Y-m-d H:i:s', $time - 7 * DAY_IN_SECONDS ),
-						'before'    => gmdate( 'Y-m-d H:i:s', $time + 7 * DAY_IN_SECONDS ),
-						'inclusive' => true,
+		$posts = array();
+		// Two queries, each ordered towards the reference date, so the closest items come first on both sides.
+		foreach ( array( 'before', 'after' ) as $side ) {
+			$query = new WP_Query(
+				array(
+					'post_type'      => $reference->post_type,
+					'post_status'    => self::statuses(),
+					'lang'           => $slug,
+					'posts_per_page' => 15,
+					'no_found_rows'  => true,
+					'orderby'        => 'date',
+					'order'          => 'before' === $side ? 'DESC' : 'ASC',
+					'date_query'     => array(
+						array(
+							'after'     => gmdate( 'Y-m-d H:i:s', 'before' === $side ? $time - 7 * DAY_IN_SECONDS : $time ),
+							'before'    => gmdate( 'Y-m-d H:i:s', 'before' === $side ? $time : $time + 7 * DAY_IN_SECONDS ),
+							'inclusive' => true,
+						),
 					),
-				),
-			)
-		);
+				)
+			);
+			foreach ( $query->posts as $post ) {
+				$posts[ $post->ID ] = $post;
+			}
+		}
 		$thumb  = (int) get_post_thumbnail_id( $reference );
 		$digits = self::numbers( $reference->post_title );
 		$found  = array();
-		foreach ( $query->posts as $post ) {
+		foreach ( $posts as $post ) {
 			if ( pll_get_post_language( $post->ID, 'slug' ) !== $slug || ! current_user_can( 'edit_post', $post->ID ) ) {
 				continue;
 			}
@@ -297,16 +310,16 @@ class MLPC_Checker {
 			}
 			$distance = abs( strtotime( $post->post_date ) - $time );
 			$score    = $distance <= DAY_IN_SECONDS ? 2 : 1;
-			$reasons  = array( $distance <= DAY_IN_SECONDS ? __( 'date within one day', 'multilingual-publishing-check' ) : __( 'date within seven days', 'multilingual-publishing-check' ) );
+			$reasons  = array( $distance <= DAY_IN_SECONDS ? __( 'date within one day', 'lw-translation-check-for-polylang' ) : __( 'date within seven days', 'lw-translation-check-for-polylang' ) );
 			$points   = array( $score );
 			if ( self::same_image( $thumb, (int) get_post_thumbnail_id( $post ) ) ) {
 				$score    += 3;
-				$reasons[] = __( 'same featured image', 'multilingual-publishing-check' );
+				$reasons[] = __( 'same featured image', 'lw-translation-check-for-polylang' );
 				$points[]  = 3;
 			}
 			if ( $digits && array_intersect( $digits, self::numbers( $post->post_title ) ) ) {
 				++$score;
-				$reasons[] = __( 'same number in the title', 'multilingual-publishing-check' );
+				$reasons[] = __( 'same number in the title', 'lw-translation-check-for-polylang' );
 				$points[]  = 1;
 			}
 			$found[] = array(
@@ -352,7 +365,7 @@ class MLPC_Checker {
 		while ( $processor->next_tag( 'A' ) ) {
 			if ( $count >= self::LINKS ) {
 				/* translators: %d: number of links. */
-				$rows[] = self::row( $post, $languages, 'limit', sprintf( __( 'Only the first %d links of this item were checked.', 'multilingual-publishing-check' ), self::LINKS ) );
+				$rows[] = self::row( $post, $languages, 'limit', sprintf( __( 'Only the first %d links of this item were checked.', 'lw-translation-check-for-polylang' ), self::LINKS ) );
 				break;
 			}
 			++$count;
@@ -375,7 +388,7 @@ class MLPC_Checker {
 				'wronglang',
 				sprintf(
 					/* translators: 1: link position, 2: language of the link target, 3: its title, 4: language of this item. */
-					__( 'Link %1$d points to “%3$s” (%2$s), although the translation in %4$s is published.', 'multilingual-publishing-check' ),
+					__( 'Link %1$d points to “%3$s” (%2$s), although the translation in %4$s is published.', 'lw-translation-check-for-polylang' ),
 					$count,
 					self::name( $target_lang, $languages ),
 					self::title( get_post( $target ) ),
@@ -444,23 +457,23 @@ class MLPC_Checker {
 		$a = get_post( $source );
 		$b = get_post( $candidate );
 		if ( ! $a || ! $b || $a->ID === $b->ID ) {
-			return new WP_Error( 'mlpc_missing', __( 'Content not found.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_missing', __( 'Content not found.', 'lw-translation-check-for-polylang' ) );
 		}
 		if ( ! current_user_can( 'edit_post', $a->ID ) || ! current_user_can( 'edit_post', $b->ID ) ) {
-			return new WP_Error( 'mlpc_permission', __( 'You need permission to edit both items.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_permission', __( 'You need permission to edit both items.', 'lw-translation-check-for-polylang' ) );
 		}
 		if ( $a->post_type !== $b->post_type || ! pll_is_translated_post_type( $a->post_type ) ) {
-			return new WP_Error( 'mlpc_type', __( 'Both items must be of the same translated content type.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_type', __( 'Both items must be of the same translated content type.', 'lw-translation-check-for-polylang' ) );
 		}
 		$lang_a = pll_get_post_language( $a->ID, 'slug' );
 		$lang_b = pll_get_post_language( $b->ID, 'slug' );
 		if ( ! $lang_a || ! $lang_b || $lang_a === $lang_b ) {
-			return new WP_Error( 'mlpc_language', __( 'Both items need a language, and the languages must differ.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_language', __( 'Both items need a language, and the languages must differ.', 'lw-translation-check-for-polylang' ) );
 		}
 		$group_a = self::group( $a->ID, $lang_a );
 		$group_b = self::group( $b->ID, $lang_b );
 		if ( array_intersect_key( $group_a, $group_b ) ) {
-			return new WP_Error( 'mlpc_conflict', __( 'Both translation groups already contain a language in common. Nothing was changed.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_conflict', __( 'Both translation groups already contain a language in common. Nothing was changed.', 'lw-translation-check-for-polylang' ) );
 		}
 		$merged = array();
 		foreach ( $group_a + $group_b as $slug => $post ) {
@@ -468,11 +481,11 @@ class MLPC_Checker {
 		}
 		pll_save_post_translations( $merged );
 		if ( (int) pll_get_post( $a->ID, $lang_b ) !== $b->ID ) {
-			return new WP_Error( 'mlpc_failed', __( 'Polylang did not save the translation link.', 'multilingual-publishing-check' ) );
+			return new WP_Error( 'mlpc_failed', __( 'Polylang did not save the translation link.', 'lw-translation-check-for-polylang' ) );
 		}
 		$names = array_intersect_key( self::languages(), $merged );
 		/* translators: %s: comma-separated language names. */
-		return sprintf( __( 'Linked. The translation group now contains: %s. Run the scan again to refresh the report.', 'multilingual-publishing-check' ), implode( ', ', $names ) );
+		return sprintf( __( 'Linked. The translation group now contains: %s. Run the scan again to refresh the report.', 'lw-translation-check-for-polylang' ), implode( ', ', $names ) );
 	}
 
 	/** One report row.
@@ -513,7 +526,34 @@ class MLPC_Checker {
 	 * @return string
 	 */
 	private static function title( $post ) {
-		return '' !== $post->post_title ? $post->post_title : __( '(no title)', 'multilingual-publishing-check' );
+		return '' !== $post->post_title ? $post->post_title : __( '(no title)', 'lw-translation-check-for-polylang' );
+	}
+
+	/** Finding text for a translation that is not published, one whole sentence per status.
+	 * @param WP_Post $post     Unpublished translation.
+	 * @param string  $language Name of the language of the published version.
+	 * @return string
+	 */
+	private static function status_message( $post, $language ) {
+		switch ( $post->post_status ) {
+			case 'future':
+				/* translators: 1: language of the published version, 2: publication date of this translation. */
+				return sprintf( __( 'Published in %1$s, but this translation is scheduled for %2$s.', 'lw-translation-check-for-polylang' ), $language, mysql2date( get_option( 'date_format' ), $post->post_date ) );
+			case 'draft':
+				/* translators: %s: language of the published version. */
+				return sprintf( __( 'Published in %s, but this translation is a draft.', 'lw-translation-check-for-polylang' ), $language );
+			case 'pending':
+				/* translators: %s: language of the published version. */
+				return sprintf( __( 'Published in %s, but this translation is pending review.', 'lw-translation-check-for-polylang' ), $language );
+			case 'private':
+				/* translators: %s: language of the published version. */
+				return sprintf( __( 'Published in %s, but this translation is private.', 'lw-translation-check-for-polylang' ), $language );
+			case 'trash':
+				/* translators: %s: language of the published version. */
+				return sprintf( __( 'Published in %s, but this translation is in the trash.', 'lw-translation-check-for-polylang' ), $language );
+		}
+		/* translators: 1: language of the published version, 2: status name of this translation. */
+		return sprintf( __( 'Published in %1$s, but this translation has the status %2$s.', 'lw-translation-check-for-polylang' ), $language, $post->post_status );
 	}
 
 	/** Readable status, with the date for scheduled content.
@@ -523,18 +563,18 @@ class MLPC_Checker {
 	private static function status( $post ) {
 		switch ( $post->post_status ) {
 			case 'publish':
-				return __( 'published', 'multilingual-publishing-check' );
+				return __( 'published', 'lw-translation-check-for-polylang' );
 			case 'future':
 				/* translators: %s: publication date. */
-				return sprintf( __( 'scheduled for %s', 'multilingual-publishing-check' ), mysql2date( get_option( 'date_format' ), $post->post_date ) );
+				return sprintf( __( 'scheduled for %s', 'lw-translation-check-for-polylang' ), mysql2date( get_option( 'date_format' ), $post->post_date ) );
 			case 'draft':
-				return __( 'a draft', 'multilingual-publishing-check' );
+				return __( 'a draft', 'lw-translation-check-for-polylang' );
 			case 'pending':
-				return __( 'pending review', 'multilingual-publishing-check' );
+				return __( 'pending review', 'lw-translation-check-for-polylang' );
 			case 'private':
-				return __( 'private', 'multilingual-publishing-check' );
+				return __( 'private', 'lw-translation-check-for-polylang' );
 			case 'trash':
-				return __( 'in the trash', 'multilingual-publishing-check' );
+				return __( 'in the trash', 'lw-translation-check-for-polylang' );
 		}
 		return $post->post_status;
 	}

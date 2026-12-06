@@ -1,4 +1,4 @@
-/* Multilingual Publishing Check: admin-only presentation. All values are inserted as text. */
+/* LW Translation Check for Polylang: admin-only presentation. All values are inserted as text. */
 (function () {
     'use strict';
     const start = document.getElementById('mlpc-start');
@@ -25,6 +25,8 @@
     const shown = document.getElementById('mlpc-shown');
     const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let batch = 1, busy = false, totals = {}, totalItems = 0, totalLinks = 0;
+    // First batch in the list below; 0 = no scan yet. "Scan all items" only continues a list that starts at batch 1.
+    let listFrom = 0;
     let total = 0, langs = {}, entries = [], kind = '', running = false, stopAsked = false;
 
     async function post(data) {
@@ -454,6 +456,7 @@
         if (!append || number === 1) {
             body.replaceChildren();
             entries = [];
+            listFrom = number;
         }
         status.replaceChildren(el('p', MLPC.text.loading, 'mlpc-loading'));
         try {
@@ -481,13 +484,13 @@
                 tr.append(td);
                 body.append(tr);
             }
-            const line = [MLPC.text.page, batch, '—', MLPC.text.posts, result.posts, '—', MLPC.text.links, result.links].join(' ');
+            const line = fmt(MLPC.text.line, batch, result.posts, result.links);
             status.replaceChildren(notice(result.rows.length ? 'warning' : 'success', [
                 icon(result.rows.length ? 'dashicons-flag' : 'dashicons-yes-alt'),
                 el('strong', line),
                 el('span', ' ' + (result.more ? MLPC.text.more : MLPC.text.done), 'mlpc-status-more')
             ]));
-            label = (!more && (!total || totalItems >= total) ? MLPC.text.totalAll : MLPC.text.total) + ' (' + MLPC.text.posts + ' ' + totalItems + ', ' + MLPC.text.links + ' ' + totalLinks + '):';
+            label = fmt(!more && (!total || totalItems >= total) ? MLPC.text.totalAll : MLPC.text.total, totalItems, totalLinks);
             summary.replaceChildren(chips(totals, label));
             summary.hidden = false;
             filterBox.hidden = !entries.length;
@@ -517,8 +520,9 @@
         stopButton.disabled = false;
         progress.classList.add('is-running');
         let more = true;
-        let number = batch + 1;
-        if (!entries.length && !totalItems) number = 1;
+        // Continue only a list that holds every batch from the first; otherwise start over at batch 1,
+        // so the list and the counters cover the same items.
+        let number = 1 === listFrom && totalItems ? batch + 1 : 1;
         while (more && !stopAsked) {
             more = await scan(number, true);
             number++;
@@ -560,6 +564,7 @@
         allButton.hidden = true;
         next.disabled = true;
         entries = [];
+        listFrom = 0;
     }
 
     start.addEventListener('click', () => scan(1));

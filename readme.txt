@@ -1,10 +1,10 @@
-=== Multilingual Publishing Check ===
+=== LW Translation Check for Polylang ===
 Contributors: lwitsolutions
 Tags: multilingual, translation, polylang, hreflang, language
 Requires at least: 6.5
-Tested up to: 7.2
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.3.2
+Stable tag: 0.4.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ On a multilingual site, gaps are easy to miss: an article is live in English whi
 a translation exists but was never linked to its original, or a Polish article links to the English version of a
 page although a Polish translation is published.
 
-Multilingual Publishing Check finds these cases for sites that use Polylang (free or Pro). Open Tools > Translation
+LW Translation Check for Polylang finds these cases for sites that use Polylang (free or Pro) with at least two languages. Open Tools > Translation
 Check, choose a content type and scan it in batches. Each finding has an edit link.
 
 The scan reports:
@@ -29,8 +29,8 @@ The scan reports:
 For a missing translation, the report suggests up to three existing items in that language: same content type, dated
 within seven days of the published version, not yet linked to a translation in any of the group's languages. Items with
 the same featured image or the same number in the title rank higher. After you click "Link as translation" and confirm,
-the plugin links both items through Polylang's own function. This is the only change the plugin can make; the scan
-itself only reads.
+the plugin links both items through Polylang's API function `pll_save_post_translations()`. This is the only change the
+plugin can make; the scan itself only reads.
 
 = Scope and limits =
 
@@ -47,16 +47,23 @@ stored. Reports are returned to the requesting administrator's browser only.
 
 == Installation ==
 
-1. Install and activate Polylang and set up at least two languages.
-2. Upload the multilingual-publishing-check folder to wp-content/plugins, or install the ZIP, and activate it.
-3. Open Tools > Translation Check as an administrator, choose a content type and start the scan.
+1. Install and activate Polylang and set up at least two languages (Languages > Languages).
+2. Upload the lw-translation-check-for-polylang folder to wp-content/plugins, or install the ZIP, and activate it. There are no settings.
+
+= How to use =
+
+1. Go to Tools > Translation Check (administrators only).
+2. Choose a content type in "Content type" and click "Start / restart scan". The first 10 items are read; "Next batch" reads the next 10, "Scan all items" reads all remaining batches into one list.
+3. Review the findings: "Missing translation", "Not published", "No language" or "Wrong-language link". Open an item with "Edit" to fix it.
+4. For a missing translation, check the suggested items. If one is the lost translation, click "Link as translation" and confirm in the dialog.
+5. The overview "Translations per language" shows for each language how many translation groups are published, not yet published or missing there.
 
 == Frequently Asked Questions ==
 
 = Does the scan change anything? =
 
 No. Only the "Link as translation" button changes data, and only after you confirm it in a dialog. It adds the suggested item to the
-translation group, exactly as the Polylang box in the editor would.
+translation group through Polylang's API function `pll_save_post_translations()`.
 
 = How do I undo a link? =
 
@@ -68,7 +75,7 @@ The report cannot know whether content is meant to exist in one language only. T
 
 = Does it work without Polylang? =
 
-The plugin activates, but the tools screen only shows a notice until Polylang (free or Pro) is active. It does not
+The plugin activates, but the tools screen only shows a notice until Polylang (free or Pro) is active with at least two languages. It does not
 declare Polylang as a required plugin, because WordPress would then not accept Polylang Pro, which has its own slug.
 
 = What does uninstalling remove? =
@@ -82,6 +89,14 @@ belong to Polylang.
 2. Links that point to another language although a translation in the item's own language is published, with the address of that translation.
 
 == Changelog ==
+
+= 0.4.0 =
+* Renamed to LW Translation Check for Polylang (slug and text domain lw-translation-check-for-polylang).
+* The scan needs at least two Polylang languages; the notice says so.
+* Suggestions for a missing translation are taken from the items closest to the publication date on both sides.
+* "Scan all items" starts over at the first batch when the list does not hold all earlier batches, so the list and the counters match.
+* Status lines and unpublished-translation findings are whole translatable sentences.
+* Readme: usage instructions, tested up to WordPress 7.1.
 
 = 0.3.2 =
 * The confirmation dialog "Link as translation" fits narrow screens; it was wider than the screen on phones.
