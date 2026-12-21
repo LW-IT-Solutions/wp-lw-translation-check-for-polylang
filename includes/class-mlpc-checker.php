@@ -69,6 +69,37 @@ class MLPC_Checker {
 		return $types;
 	}
 
+	/** Number of items of a type that a scan covers, in all languages.
+	 * @param string $type Post type.
+	 * @return int
+	 */
+	public static function count( $type ) {
+		$counts = wp_count_posts( $type );
+		$sum    = 0;
+		foreach ( self::statuses() as $status ) {
+			$sum += isset( $counts->$status ) ? (int) $counts->$status : 0;
+		}
+		return $sum;
+	}
+
+	/** Origins (scheme, host, port) of this site and of per-language domains, for links in the report.
+	 * @return array List of origins such as https://example.com.
+	 */
+	public static function origins() {
+		$origins = array();
+		$urls    = array( home_url( '/' ) );
+		foreach ( pll_languages_list( array( 'fields' => 'slug' ) ) as $slug ) {
+			$urls[] = (string) pll_home_url( $slug );
+		}
+		foreach ( $urls as $url ) {
+			$parts = wp_parse_url( $url );
+			if ( ! empty( $parts['scheme'] ) && ! empty( $parts['host'] ) ) {
+				$origins[] = strtolower( $parts['scheme'] . '://' . $parts['host'] . ( isset( $parts['port'] ) ? ':' . (int) $parts['port'] : '' ) );
+			}
+		}
+		return array_values( array_unique( $origins ) );
+	}
+
 	/** Statuses included in a scan.
 	 * @return array
 	 */
@@ -84,16 +115,15 @@ class MLPC_Checker {
 	public static function batch( $type, $page ) {
 		$query     = new WP_Query(
 			array(
-				'post_type'              => $type,
-				'post_status'            => self::statuses(),
-				'posts_per_page'         => self::BATCH + 1,
-				'offset'                 => ( $page - 1 ) * self::BATCH,
-				'orderby'                => 'ID',
-				'order'                  => 'ASC',
-				'no_found_rows'          => true,
-				'ignore_sticky_posts'    => true,
-				'lang'                   => '',
-				'update_post_term_cache' => false,
+				'post_type'           => $type,
+				'post_status'         => self::statuses(),
+				'posts_per_page'      => self::BATCH + 1,
+				'offset'              => ( $page - 1 ) * self::BATCH,
+				'orderby'             => 'ID',
+				'order'               => 'ASC',
+				'no_found_rows'       => true,
+				'ignore_sticky_posts' => true,
+				'lang'                => '',
 			)
 		);
 		$languages = self::languages();
@@ -167,9 +197,9 @@ class MLPC_Checker {
 	 * @return array Language slug => WP_Post.
 	 */
 	private static function group( $id, $lang ) {
-		$group = array();
-		$ids   = pll_get_post_translations( $id );
-		$ids   = is_array( $ids ) ? $ids : array();
+		$group        = array();
+		$ids          = pll_get_post_translations( $id );
+		$ids          = is_array( $ids ) ? $ids : array();
 		$ids[ $lang ] = $id;
 		foreach ( $ids as $slug => $member ) {
 			$post = get_post( (int) $member );
@@ -225,13 +255,27 @@ class MLPC_Checker {
 		}
 		$missing = array_diff_key( $languages, $group );
 		if ( $missing ) {
+			$create = array();
+			foreach ( $missing as $slug => $name ) {
+				$url = self::new_translation_url( $group[ $reference ], $slug );
+				if ( '' !== $url ) {
+					$create[] = array(
+						'slug' => (string) $slug,
+						'name' => (string) $name,
+						'url'  => $url,
+					);
+				}
+			}
 			$row = self::row(
 				$group[ $reference ],
 				$languages,
 				'missing',
 				/* translators: %s: comma-separated language names. */
 				sprintf( __( 'Published, but there is no linked translation in: %s.', 'lw-translation-check-for-polylang' ), implode( ', ', $missing ) ),
-				array( 'coverage' => $coverage )
+				array(
+					'coverage' => $coverage,
+					'create'   => $create,
+				)
 			);
 			foreach ( array_keys( $missing ) as $slug ) {
 				$row['candidates'] = array_merge( $row['candidates'], self::candidates( $group[ $reference ], $group, $slug, $languages ) );
@@ -261,6 +305,32 @@ class MLPC_Checker {
 			);
 		}
 		return $list;
+	}
+
+	/** Address of Polylang's own "add translation" screen for a missing language, or an empty string.
+	 * Opens the editor only; nothing is saved until the editor saves.
+	 * @param WP_Post $post Published group member.
+	 * @param string  $slug Missing language.
+	 * @return string
+	 */
+	private static function new_translation_url( $post, $slug ) {
+		if ( ! function_exists( 'PLL' ) ) {
+			return '';
+		}
+		$polylang = PLL();
+		$model    = $polylang instanceof PLL_Base ? $polylang->model : null;
+		$links    = $polylang instanceof PLL_Base && isset( $polylang->links ) ? $polylang->links : null;
+		// is_callable() and not method_exists(): Polylang provides some model methods through __call().
+		if ( ! $links || ! is_object( $model ) || ! is_callable( array( $links, 'get_new_post_translation_link' ) ) || ! is_callable( array( $model, 'get_language' ) ) ) {
+			return '';
+		}
+		$language = $model->get_language( $slug );
+		if ( ! $language ) {
+			return '';
+		}
+		// Current Polylang expects the post object; older versions pass the ID through get_post(), which accepts the object too.
+		$url = $links->get_new_post_translation_link( $post, $language, 'raw' );
+		return is_string( $url ) ? $url : '';
 	}
 
 	/** Content in another language that may be the lost translation of a group.
@@ -359,17 +429,17 @@ class MLPC_Checker {
 	 * @return array Rows and anchor count.
 	 */
 	private static function link_rows( $post, $lang, $languages ) {
-		$rows      = array();
-		$count     = 0;
-		$processor = new WP_HTML_Tag_Processor( $post->post_content );
-		while ( $processor->next_tag( 'A' ) ) {
+		$rows    = array();
+		$count   = 0;
+		$anchors = self::anchors( $post->post_content );
+		foreach ( $anchors as $anchor ) {
 			if ( $count >= self::LINKS ) {
 				/* translators: %d: number of links. */
 				$rows[] = self::row( $post, $languages, 'limit', sprintf( __( 'Only the first %d links of this item were checked.', 'lw-translation-check-for-polylang' ), self::LINKS ) );
 				break;
 			}
 			++$count;
-			$href   = $processor->get_attribute( 'href' );
+			$href   = $anchor['href'];
 			$target = is_string( $href ) ? self::resolve( $href ) : 0;
 			if ( ! $target || $target === $post->ID ) {
 				continue;
@@ -400,6 +470,7 @@ class MLPC_Checker {
 					'fix_lang'  => (string) $lang,
 					'link_url'  => mb_substr( (string) $href, 0, 500 ),
 					'link_lang' => (string) $target_lang,
+					'link_text' => $anchor['text'],
 				)
 			);
 		}
@@ -407,6 +478,53 @@ class MLPC_Checker {
 			'rows'  => $rows,
 			'links' => $count,
 		);
+	}
+
+	/** Links in stored content with their visible text, up to one more than the per-item limit.
+	 * @param string $html Post content.
+	 * @return array List of href (string or null) and text (at most 120 characters).
+	 */
+	private static function anchors( $html ) {
+		$found     = array();
+		$count     = 0;
+		$open      = null;
+		$processor = new WP_HTML_Tag_Processor( $html );
+		while ( $count <= self::LINKS && $processor->next_token() ) {
+			$token = $processor->get_token_type();
+			if ( '#tag' === $token && 'A' === $processor->get_tag() ) {
+				if ( null !== $open ) {
+					$found[] = $open;
+					$open    = null;
+					++$count;
+				}
+				if ( ! $processor->is_tag_closer() ) {
+					$href = $processor->get_attribute( 'href' );
+					$open = array(
+						'href' => is_string( $href ) ? $href : null,
+						'text' => '',
+					);
+				}
+				continue;
+			}
+			if ( null === $open || mb_strlen( $open['text'] ) >= 120 ) {
+				continue;
+			}
+			if ( '#text' === $token ) {
+				$open['text'] .= $processor->get_modifiable_text();
+			} elseif ( '#tag' === $token && 'IMG' === $processor->get_tag() && '' === trim( $open['text'] ) ) {
+				$alt           = $processor->get_attribute( 'alt' );
+				$open['text'] .= is_string( $alt ) ? $alt : '';
+			}
+		}
+		if ( null !== $open ) {
+			$found[] = $open;
+		}
+		foreach ( $found as $i => $anchor ) {
+			// The tag processor returns text and attributes already decoded.
+			$text                = trim( (string) preg_replace( '/\s+/u', ' ', $anchor['text'] ) );
+			$found[ $i ]['text'] = mb_substr( $text, 0, 120 );
+		}
+		return $found;
 	}
 
 	/** Post ID behind a link to this site, without requesting the URL.
@@ -459,6 +577,9 @@ class MLPC_Checker {
 		if ( ! $a || ! $b || $a->ID === $b->ID ) {
 			return new WP_Error( 'mlpc_missing', __( 'Content not found.', 'lw-translation-check-for-polylang' ) );
 		}
+		if ( ! in_array( $a->post_status, self::statuses(), true ) || ! in_array( $b->post_status, self::statuses(), true ) ) {
+			return new WP_Error( 'mlpc_status', __( 'Only published, scheduled, draft, pending or private items can be linked.', 'lw-translation-check-for-polylang' ) );
+		}
 		if ( ! current_user_can( 'edit_post', $a->ID ) || ! current_user_can( 'edit_post', $b->ID ) ) {
 			return new WP_Error( 'mlpc_permission', __( 'You need permission to edit both items.', 'lw-translation-check-for-polylang' ) );
 		}
@@ -506,6 +627,7 @@ class MLPC_Checker {
 			'status'      => self::status( $post ),
 			'post_status' => $post->post_status,
 			'edit'        => (string) get_edit_post_link( $post->ID, 'raw' ),
+			'view'        => 'publish' === $post->post_status ? (string) get_permalink( $post ) : '',
 			'code'        => $code,
 			'message'     => $message,
 			'candidates'  => array(),
@@ -538,7 +660,7 @@ class MLPC_Checker {
 		switch ( $post->post_status ) {
 			case 'future':
 				/* translators: 1: language of the published version, 2: publication date of this translation. */
-				return sprintf( __( 'Published in %1$s, but this translation is scheduled for %2$s.', 'lw-translation-check-for-polylang' ), $language, mysql2date( get_option( 'date_format' ), $post->post_date ) );
+				return sprintf( __( 'Published in %1$s, but this translation is scheduled for %2$s.', 'lw-translation-check-for-polylang' ), $language, self::when( $post ) );
 			case 'draft':
 				/* translators: %s: language of the published version. */
 				return sprintf( __( 'Published in %s, but this translation is a draft.', 'lw-translation-check-for-polylang' ), $language );
@@ -556,6 +678,14 @@ class MLPC_Checker {
 		return sprintf( __( 'Published in %1$s, but this translation has the status %2$s.', 'lw-translation-check-for-polylang' ), $language, $post->post_status );
 	}
 
+	/** Publication date and time in the site's formats.
+	 * @param WP_Post $post Content item.
+	 * @return string
+	 */
+	private static function when( $post ) {
+		return mysql2date( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), $post->post_date );
+	}
+
 	/** Readable status, with the date for scheduled content.
 	 * @param WP_Post $post Content item.
 	 * @return string
@@ -566,9 +696,9 @@ class MLPC_Checker {
 				return __( 'published', 'lw-translation-check-for-polylang' );
 			case 'future':
 				/* translators: %s: publication date. */
-				return sprintf( __( 'scheduled for %s', 'lw-translation-check-for-polylang' ), mysql2date( get_option( 'date_format' ), $post->post_date ) );
+				return sprintf( __( 'scheduled for %s', 'lw-translation-check-for-polylang' ), self::when( $post ) );
 			case 'draft':
-				return __( 'a draft', 'lw-translation-check-for-polylang' );
+				return __( 'draft', 'lw-translation-check-for-polylang' );
 			case 'pending':
 				return __( 'pending review', 'lw-translation-check-for-polylang' );
 			case 'private':
