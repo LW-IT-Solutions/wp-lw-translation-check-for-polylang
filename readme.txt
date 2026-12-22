@@ -111,7 +111,7 @@ belong to Polylang.
 * "Scan all items" is available before the first batch; "Next batch" adds to the list instead of replacing it, so the list, the counters and the filter always match.
 * Fixed: when a batch failed during "Scan all items", the result line claimed that all items were inspected. The error now stays visible, and "Next batch" retries the batch that failed.
 * Clear messages for an expired session and for a server that does not answer within 60 seconds.
-* Missing translations: a button per missing language opens Polylang's "add translation" screen. After linking a suggestion, the other suggestions for that language are settled.
+* Missing translations: a button per missing language opens Polylang's "add translation" screen. After linking a suggestion, the other suggestions for that language are disabled.
 * Wrong-language links show the link text, so the link is easy to find in the editor. The address to use can be copied on sites without https as well, and per-language domains are supported.
 * Findings can be downloaded as a CSV file (created in the browser) and searched by language and link text.
 * The content type list shows the number of items; a content type without items says so.
@@ -122,7 +122,7 @@ belong to Polylang.
 * Polylang notice: a link to the plugin list or to the language settings, and the number of languages set up.
 * "Open check" link in the plugin list. Filter `mlpc_capability` for the required capability.
 * Linking rejects items in the trash.
-* Layout works for right-to-left languages and in forced-colours mode.
+* Layout works for right-to-left languages and in forced-colors mode.
 * Count sentences use a form that translates without plural problems.
 * Tested up to WordPress 7.2.
 
@@ -137,7 +137,7 @@ belong to Polylang.
 = 0.3.2 =
 * The confirmation dialog "Link as translation" fits narrow screens; it was wider than the screen on phones.
 * The icons in "Start / restart scan", "Next batch" and the suggestion buttons sit on the text line.
-* The note below the results table has some space to the table.
+* There is some space between the results table and the note below it.
 
 = 0.3.1 =
 * After the last batch the summary reads "All findings" instead of "Findings so far".
