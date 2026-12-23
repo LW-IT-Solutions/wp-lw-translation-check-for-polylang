@@ -340,5 +340,10 @@ function mlpc_link() {
 	if ( is_wp_error( $result ) ) {
 		wp_send_json_error( array( 'message' => $result->get_error_message() ), 400 );
 	}
-	wp_send_json_success( array( 'message' => $result ) );
+	wp_send_json_success(
+		array(
+			'message'   => $result,
+			'languages' => array_keys( pll_get_post_translations( $source ) ),
+		)
+	);
 }

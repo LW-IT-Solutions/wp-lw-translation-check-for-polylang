@@ -543,12 +543,39 @@ class MLPC_Checker {
 		if ( isset( $parts['host'] ) && ! in_array( strtolower( rtrim( $parts['host'], '.' ) ), self::hosts(), true ) ) {
 			return 0;
 		}
-		$url = isset( $parts['host'] ) ? $href : WP_Http::make_absolute_url( $href, home_url( '/' ) );
+		$url  = isset( $parts['host'] ) ? $href : WP_Http::make_absolute_url( $href, home_url( '/' ) );
+		$host = isset( $parts['host'] ) ? strtolower( rtrim( $parts['host'], '.' ) ) : '';
+		if ( '' !== $host && strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) !== $host ) {
+			// WordPress matches URLs of the home host only. A language domain or subdomain uses the same paths.
+			$path  = isset( $parts['path'] ) ? $parts['path'] : '/';
+			$query = isset( $parts['query'] ) ? '?' . $parts['query'] : '';
+			$url   = WP_Http::make_absolute_url( $path . $query, home_url( '/' ) );
+			if ( ! preg_match( '/[?&](p|page_id|attachment_id)=\d/', $query ) && untrailingslashit( strtok( $url, '?' ) ) === untrailingslashit( home_url() ) ) {
+				return self::front_page( $host );
+			}
+		}
 		$url = strtok( $url, '#' );
 		if ( ! isset( self::$targets[ $url ] ) ) {
 			self::$targets[ $url ] = (int) url_to_postid( $url );
 		}
 		return self::$targets[ $url ];
+	}
+
+	/** Static front page of the language that has its own domain.
+	 * @param string $host Lower-case host name of a language domain.
+	 * @return int Post ID or 0.
+	 */
+	private static function front_page( $host ) {
+		$front = 'page' === get_option( 'show_on_front' ) ? (int) get_option( 'page_on_front' ) : 0;
+		if ( ! $front ) {
+			return 0;
+		}
+		foreach ( pll_languages_list( array( 'fields' => 'slug' ) ) as $slug ) {
+			if ( strtolower( (string) wp_parse_url( pll_home_url( $slug ), PHP_URL_HOST ) ) === $host ) {
+				return (int) pll_get_post( $front, $slug );
+			}
+		}
+		return 0;
 	}
 
 	/** Hosts of this site, including per-language domains.
@@ -626,12 +653,30 @@ class MLPC_Checker {
 			'lang_slug'   => $lang ? (string) $lang : '',
 			'status'      => self::status( $post ),
 			'post_status' => $post->post_status,
-			'edit'        => (string) get_edit_post_link( $post->ID, 'raw' ),
+			'edit'        => self::edit_url( $post ),
 			'view'        => 'publish' === $post->post_status ? (string) get_permalink( $post ) : '',
 			'code'        => $code,
 			'message'     => $message,
 			'candidates'  => array(),
 		) + $extra;
+	}
+
+	/** Address to fix a content item: the editor, or the trash list for an item in the trash, which the editor refuses to open.
+	 * @param WP_Post $post Content item.
+	 * @return string
+	 */
+	private static function edit_url( $post ) {
+		$url = (string) get_edit_post_link( $post->ID, 'raw' );
+		if ( '' === $url || 'trash' !== $post->post_status ) {
+			return $url;
+		}
+		return add_query_arg(
+			array(
+				'post_status' => 'trash',
+				'post_type'   => $post->post_type,
+			),
+			admin_url( 'edit.php' )
+		);
 	}
 
 	/** Language name for a slug.

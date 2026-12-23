@@ -445,7 +445,8 @@
                 done.append(icon('dashicons-yes-alt'), document.createTextNode(data.message));
                 box.replaceChildren(done);
                 box.className = 'mlpc-candidate is-linked';
-                settleLanguage(finding, box.dataset.slug);
+                // The linked item can bring more languages of its own group along.
+                [box.dataset.slug].concat(data.languages || []).forEach(slug => settleLanguage(finding, slug));
                 done.tabIndex = -1;
                 done.focus();
             } catch (error) {
@@ -578,12 +579,15 @@
 
     /* Result line once every item of the type is in the list. */
     function finalNotice() {
+        if (!totalItems) return notice('info', [icon('dashicons-info-outline'), el('strong', MLPC.text.noItems)]);
         const findings = findingsCount();
+        // Groups without a published version are no findings, but their translations are not all published either.
+        const complete = !findings && !Object.keys(langs).some(k => langs[k].pending || langs[k].missing);
         const box = notice(findings ? 'warning' : 'success', [
             icon(findings ? 'dashicons-flag' : 'dashicons-yes-alt'),
-            el('strong', findings ? fmt(MLPC.text.finished, totalItems, findings) : fmt(MLPC.text.clean, totalItems))
+            el('strong', complete ? fmt(MLPC.text.clean, totalItems) : fmt(MLPC.text.finished, totalItems, findings))
         ]);
-        if (!findings) box.classList.add('mlpc-celebrate');
+        if (complete) box.classList.add('mlpc-celebrate');
         return box;
     }
 
@@ -646,6 +650,8 @@
         } catch (error) {
             const parts = [icon('dashicons-warning'), document.createTextNode(error.message)];
             if (batch > 0) parts.push(el('span', ' ' + MLPC.text.retry, 'mlpc-status-more'));
+            // The first batch failed: the list is empty, so the figures of an earlier scan go as well.
+            else reset();
             status.replaceChildren(notice('error', parts));
             // After an error, "Next batch" retries the same batch (batch is still the last good one).
             more = batch > 0;
@@ -677,7 +683,7 @@
         next.disabled = !result.more;
         stopButton.hidden = true;
         progress.classList.remove('is-running');
-        allButton.hidden = !result.more;
+        allButton.hidden = !result.more && batch > 0;
         if (result.ok && stopAsked && result.more) {
             status.replaceChildren(notice('info', [icon('dashicons-controls-pause'), document.createTextNode(MLPC.text.stopped)]));
         }
